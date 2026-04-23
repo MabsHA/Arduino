@@ -393,7 +393,28 @@ int HTTPClient::sendRequest(const char * type, uint8_t * payload, size_t size)
     }
 
     // handle Server Response (Header)
-    return returnError(handleHeaderResponse());
+    int code = handleHeaderResponse();
+
+    // 408 means the server closed a stale keep-alive connection before we finished
+    // sending; drop it and retry once on a fresh connection.
+    if(code == HTTP_CODE_REQUEST_TIMEOUT) {
+        DEBUG_HTTPCLIENT("[HTTP-Client][sendRequest] 408 on reused connection, retrying\n");
+        _tcp->stop();
+        if(!connect()) {
+            return returnError(HTTPC_ERROR_CONNECTION_REFUSED);
+        }
+        if(!sendHeader(type)) {
+            return returnError(HTTPC_ERROR_SEND_HEADER_FAILED);
+        }
+        if(payload && size > 0) {
+            if(_tcp->write(&payload[0], size) != size) {
+                return returnError(HTTPC_ERROR_SEND_PAYLOAD_FAILED);
+            }
+        }
+        code = handleHeaderResponse();
+    }
+
+    return returnError(code);
 }
 
 /**
